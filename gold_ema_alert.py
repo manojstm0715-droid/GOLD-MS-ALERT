@@ -26,7 +26,7 @@ import yfinance as yf
 
 SYMBOL = "GC=F"  # Gold futures (Yahoo Finance)
 FAST, SLOW = 21, 55
-LOOKBACK_BARS = 3  # touch candle must be within the last 3 closed candles
+MAX_ALERT_AGE_MIN = 240  # ignore pullback touches older than 4 hours (stale)
 STATE_FILE = "state.json"
 
 TIMEFRAMES = {
@@ -120,7 +120,8 @@ def check_timeframe(tf: str, cfg: dict, state: dict) -> None:
     cross_ts = df.index[cross_pos]
     key = f"touch:{tf}:{direction}"
     if state.get(key) == cross_ts.isoformat():
-        return  # already alerted for this crossover
+        print(f"[{tf}] {direction} cross at {cross_ts:%d %b %H:%M} UTC already alerted")
+        return
 
     # 2) has price moved away from EMA21 on the trend side yet?
     c, e = close.iloc[cross_pos], ema21.iloc[cross_pos]
@@ -140,9 +141,13 @@ def check_timeframe(tf: str, cfg: dict, state: dict) -> None:
             away = True
 
     if touch_pos is None:
+        print(f"[{tf}] last cross {direction} at {cross_ts:%d %b %H:%M} UTC, waiting for pullback touch")
         return
-    if touch_pos < len(df) - LOOKBACK_BARS:
-        return  # too old, don't send stale alerts
+    touch_close_utc = df.index[touch_pos] + timedelta(minutes=cfg["minutes"])
+    age_min = (datetime.now(timezone.utc) - touch_close_utc).total_seconds() / 60
+    if age_min > MAX_ALERT_AGE_MIN:
+        print(f"[{tf}] touch found but too old ({age_min:.0f} min), skipped")
+        return
 
     touch_close = (df.index[touch_pos] + timedelta(minutes=cfg["minutes"])).astimezone(IST)
     cross_time = (cross_ts + timedelta(minutes=cfg["minutes"])).astimezone(IST)
